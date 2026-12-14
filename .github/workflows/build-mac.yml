@@ -72,6 +72,8 @@ jobs:
         working-directory: apps/employee-desktop
         env:
           AQS_SERVER_URL: ''
+          AQS_TARGET_PLATFORM: 'darwin'
+          AQS_TARGET_ARCH: ${{ matrix.arch }}
         run: |
           set -euo pipefail
           node prepare-assets.mjs
