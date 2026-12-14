@@ -68,6 +68,16 @@ jobs:
           ls -lh "$OUT"
           file "$OUT/anqishen-agent" || true
 
+      - name: Prepare staging assets
+        working-directory: apps/employee-desktop
+        env:
+          AQS_SERVER_URL: ''
+        run: |
+          set -euo pipefail
+          node prepare-assets.mjs
+          echo "=== staging tree ==="
+          find staging -maxdepth 2 -type f | head -20
+
       - name: Package macOS app (zip only, unsigned)
         working-directory: apps/employee-desktop
         env:
