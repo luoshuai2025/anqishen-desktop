@@ -169,10 +169,18 @@ env.GITHUB_REPOSITORY = env.GITHUB_REPOSITORY || 'luowei_12138/anqishen-admin-co
 if (target === 'mac') {
   const publicKeyFile = path.join(appDir, 'build', 'sparkle-public-key.txt')
   if (!env.SPARKLE_PUBLIC_ED_KEY && fs.existsSync(publicKeyFile)) env.SPARKLE_PUBLIC_ED_KEY = fs.readFileSync(publicKeyFile, 'utf8').trim()
-  if (!env.SPARKLE_PUBLIC_ED_KEY) throw new Error('macOS Sparkle 构建缺少 SPARKLE_PUBLIC_ED_KEY 或 build/sparkle-public-key.txt')
-  const updateBase = String(env.AQS_MAC_UPDATE_BASE || 'http://192.168.2.163:8787/desktop-updates').replace(/\/+$/, '')
-  env.SPARKLE_FEED_URL = env.SPARKLE_FEED_URL || (updateBase + '/appcast-<arch>.xml')
-  env.SPARKLE_DOWNLOAD_URL = env.SPARKLE_DOWNLOAD_URL || updateBase
+  if (env.SPARKLE_PUBLIC_ED_KEY) {
+    const updateBase = String(env.AQS_MAC_UPDATE_BASE || 'http://192.168.2.163:8787/desktop-updates').replace(/\/+$/, '')
+    env.SPARKLE_FEED_URL = env.SPARKLE_FEED_URL || (updateBase + '/appcast-<arch>.xml')
+    env.SPARKLE_DOWNLOAD_URL = env.SPARKLE_DOWNLOAD_URL || updateBase
+    console.log('[safe-build] Sparkle auto-update enabled')
+  } else if (env.AQS_REQUIRE_SPARKLE === '1') {
+    // 需要自动更新的正式发布场景：明确要求公钥，缺失则失败
+    throw new Error('macOS Sparkle 构建缺少 SPARKLE_PUBLIC_ED_KEY 或 build/sparkle-public-key.txt')
+  } else {
+    // 未配置公钥时降级为「不含自动更新」的包，避免内部测试/交叉构建被打断
+    console.warn('[safe-build] SPARKLE_PUBLIC_ED_KEY 未配置，本次构建不包含自动更新（如需请设置 AQS_REQUIRE_SPARKLE=1）')
+  }
 }
 if (unsigned) env.CSC_IDENTITY_AUTO_DISCOVERY = 'false'
 
