@@ -1,6 +1,8 @@
 name: Build macOS
 
-# 手动触发 + 打 tag 时自动触发
+# 在 ubuntu runner 上交叉打包 macOS 的 .app + .zip
+# 不需要 macOS runner，也不需要绑信用卡
+# 限制：无法产出 .dmg（dmg 需要 macOS 的 hdiutil），解压 zip 后可直接运行
 on:
   workflow_dispatch:
     inputs:
@@ -22,112 +24,79 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  # 员工端 arm64（Apple Silicon，绝大多数新 Mac）
-  employee-arm64:
-    if: ${{ github.event.inputs.arch != 'x64' }}
-    runs-on: macos-14
-    name: employee-arm64
+  build:
+    runs-on: ubuntu-latest
+    name: mac-${{ matrix.arch }}
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: ${{ github.event.inputs.arch == 'both' && fromJSON('["arm64","x64"]') || fromJSON(format('["{0}"]', github.event.inputs.arch || 'arm64')) }}
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-      - uses: actions/setup-go@v5
-        with:
-          go-version: '1.22'
-      - name: Install deps
-        run: |
-          npm ci --no-audit --no-fund
-          cd apps/employee-desktop && npm ci --no-audit --no-fund
-      - name: Build frontend
-        run: npm run build
-        env:
-          NODE_OPTIONS: --max-old-space-size=4096
-      - name: Build macOS agent (arm64)
-        run: |
-          set -euo pipefail
-          cd agent-go
-          VERSION=$(node -p "require('../package.json').version || '0.1.34'")
-          OUT="dist/anqishen-agent-darwin-arm64-${VERSION}"
-          mkdir -p "$OUT"
-          GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o "$OUT/anqishen-agent" .
-          cp install-macos-agent.sh "$OUT/" 2>/dev/null || true
-          chmod +x "$OUT/anqishen-agent"
-          ls -lh "$OUT"
-      - name: Install ffmpeg
-        run: brew install ffmpeg || true
-      - name: Package
-        working-directory: apps/employee-desktop
-        env:
-          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
-          AQS_SKIP_SPARKLE_APPCAST: '1'
-          AQS_SERVER_URL: ''
-        run: node ../../scripts/electron-build-safe.mjs --app=. --target=mac --arm64 --unsigned
-      - name: List output
-        if: always()
-        run: ls -lh apps/employee-desktop/release 2>/dev/null || echo EMPTY
-      - name: Upload
-        if: success()
-        uses: actions/upload-artifact@v4
-        with:
-          name: employee-arm64
-          path: |
-            apps/employee-desktop/release/*.dmg
-            apps/employee-desktop/release/*.zip
-          if-no-files-found: warn
-          retention-days: 30
 
-  # 员工端 x64（Intel Mac）
-  employee-x64:
-    if: ${{ github.event.inputs.arch == 'x64' || github.event.inputs.arch == 'both' }}
-    runs-on: macos-13
-    name: employee-x64
-    steps:
-      - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
+
       - uses: actions/setup-go@v5
         with:
           go-version: '1.22'
-      - name: Install deps
+
+      - name: Install dependencies
         run: |
           npm ci --no-audit --no-fund
           cd apps/employee-desktop && npm ci --no-audit --no-fund
+
       - name: Build frontend
         run: npm run build
         env:
           NODE_OPTIONS: --max-old-space-size=4096
-      - name: Build macOS agent (x64)
+
+      - name: Build macOS agent (${{ matrix.arch }})
         run: |
           set -euo pipefail
           cd agent-go
           VERSION=$(node -p "require('../package.json').version || '0.1.34'")
-          OUT="dist/anqishen-agent-darwin-amd64-${VERSION}"
+          if [ "${{ matrix.arch }}" = "arm64" ]; then GOARCH_TARGET=arm64; else GOARCH_TARGET=amd64; fi
+          OUT="dist/anqishen-agent-darwin-${GOARCH_TARGET}-${VERSION}"
           mkdir -p "$OUT"
-          GOOS=darwin GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o "$OUT/anqishen-agent" .
+          echo "building darwin/${GOARCH_TARGET} -> $OUT"
+          GOOS=darwin GOARCH=$GOARCH_TARGET CGO_ENABLED=0 \
+            go build -trimpath -ldflags "-s -w" -o "$OUT/anqishen-agent" .
           cp install-macos-agent.sh "$OUT/" 2>/dev/null || true
           chmod +x "$OUT/anqishen-agent"
           ls -lh "$OUT"
-      - name: Install ffmpeg
-        run: brew install ffmpeg || true
-      - name: Package
+          file "$OUT/anqishen-agent" || true
+
+      - name: Package macOS app (zip only, unsigned)
         working-directory: apps/employee-desktop
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
           AQS_SKIP_SPARKLE_APPCAST: '1'
           AQS_SERVER_URL: ''
-        run: node ../../scripts/electron-build-safe.mjs --app=. --target=mac --x64 --unsigned
-      - name: List output
+          # 关键：在 linux 上只打 zip，跳过需要 hdiutil 的 dmg
+          AQS_MAC_TARGET_OVERRIDE: 'zip'
+        run: |
+          set -euo pipefail
+          node ../../scripts/electron-build-safe.mjs \
+            --app=. --target=mac --${{ matrix.arch }} --unsigned
+
+      - name: Inspect output
         if: always()
-        run: ls -lh apps/employee-desktop/release 2>/dev/null || echo EMPTY
-      - name: Upload
+        run: |
+          echo "=== release dir ==="
+          ls -lh apps/employee-desktop/release 2>/dev/null || echo EMPTY
+          for z in apps/employee-desktop/release/*.zip; do
+            [ -f "$z" ] || continue
+            echo "--- $z (top 15) ---"
+            unzip -l "$z" | head -15
+          done
+
+      - name: Upload zip
         if: success()
         uses: actions/upload-artifact@v4
         with:
-          name: employee-x64
-          path: |
-            apps/employee-desktop/release/*.dmg
-            apps/employee-desktop/release/*.zip
+          name: employee-mac-${{ matrix.arch }}
+          path: apps/employee-desktop/release/*.zip
           if-no-files-found: warn
           retention-days: 30

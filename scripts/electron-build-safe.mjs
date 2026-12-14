@@ -152,6 +152,14 @@ if (target === 'win') {
   if (archOption === 'current') builderArgs.push(process.arch === 'arm64' ? '--arm64' : '--x64')
   else if (archOption === 'x64') builderArgs.push('--x64')
   else if (archOption === 'arm64') builderArgs.push('--arm64')
+  // 在非 macOS 平台（如 Linux CI）上构建 mac 包时，dmg 需要 hdiutil 无法生成，
+  // 通过 AQS_MAC_TARGET_OVERRIDE 把 target 收窄到 zip。
+  const macTargetOverride = String(process.env.AQS_MAC_TARGET_OVERRIDE || '').trim()
+  if (macTargetOverride) {
+    console.log(`[safe-build] mac target override: ${macTargetOverride}`)
+    builderArgs.push('--config.mac.target=' + macTargetOverride)
+    builderArgs.push('--config.mac.notarize=false')
+  }
 } else {
   throw new Error(`Unsupported target: ${target}`)
 }
